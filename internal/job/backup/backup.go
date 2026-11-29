@@ -8,7 +8,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/cybozu-go/fin/internal/infrastructure/nlv"
+	"github.com/cybozu-go/fin/internal/diffexport"
 	"github.com/cybozu-go/fin/internal/job"
 	"github.com/cybozu-go/fin/internal/job/input"
 	"github.com/cybozu-go/fin/internal/model"
@@ -27,6 +27,7 @@ type Backup struct {
 	k8sClient                 kubernetes.Interface
 	rbdRepo                   model.RBDRepository
 	nodeLocalVolumeRepo       model.NodeLocalVolumeRepository
+	diffPartStorer            diffexport.PartStorer
 	actionUID                 string
 	targetRBDPool             string
 	targetRBDImageName        string
@@ -48,6 +49,7 @@ func NewBackup(in *input.Backup) *Backup {
 		k8sClient:                 in.K8sClient,
 		rbdRepo:                   in.RBDRepo,
 		nodeLocalVolumeRepo:       in.NodeLocalVolumeRepo,
+		diffPartStorer:            in.DiffPartStorer,
 		actionUID:                 in.ActionUID,
 		targetRBDPool:             in.TargetRBDPoolName,
 		targetRBDImageName:        in.TargetRBDImageName,
@@ -257,8 +259,6 @@ func (b *Backup) loopExportDiff(
 ) error {
 	partCount := int(math.Ceil(float64(targetSnapshot.Size) / float64(b.maxPartSize)))
 	for i := privateData.NextStorePart; i < partCount; i++ {
-		diffPartPath := b.nodeLocalVolumeRepo.GetDiffPartPath(b.targetSnapshotID, i)
-		diffChecksumPath := b.nodeLocalVolumeRepo.GetDiffChecksumPath(b.targetSnapshotID, i)
 		stream, err := b.rbdRepo.ExportDiff(&model.ExportDiffInput{
 			PoolName:       b.targetRBDPool,
 			ReadOffset:     b.maxPartSize * uint64(i),
@@ -272,12 +272,8 @@ func (b *Backup) loopExportDiff(
 			return fmt.Errorf("failed to export diff: %w", err)
 		}
 
-		if err := nlv.WriteDiffPartAndCloseStream(stream, diffPartPath, diffChecksumPath, b.diffChecksumChunkSize); err != nil {
-			return fmt.Errorf("failed to write diff part: %w", err)
-		}
-
-		if err := fileio.SyncData(diffPartPath); err != nil {
-			return fmt.Errorf("failed to sync %q: %w", diffPartPath, err)
+		if err := b.diffPartStorer.StorePart(b.targetSnapshotID, i, stream, b.diffChecksumChunkSize); err != nil {
+			return err
 		}
 
 		privateData.NextStorePart = i + 1
