@@ -28,6 +28,7 @@ const (
 	backupKindLabel = "backup_create_kind"
 	statusLabel     = "status"
 	restoreLabel    = "finrestore"
+	finbackupLabel  = "finbackup"
 	conditionLabel  = "condition"
 )
 
@@ -58,6 +59,15 @@ var (
 			Help:      "Current backup execution state per PVC and backup kind",
 		},
 		[]string{cephNSLabel, pvcNSLabel, pvcLabel, backupKindLabel},
+	)
+
+	backupStatusCondition = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: metricNamespace,
+			Name:      "backup_status_condition",
+			Help:      "Current status condition per FinBackup. The status label is True, False or Unknown, as in the API",
+		},
+		[]string{cephNSLabel, nsLabel, finbackupLabel, pvcNSLabel, pvcLabel, conditionLabel, statusLabel},
 	)
 
 	restoreInfo = prometheus.NewGaugeVec(
@@ -171,6 +181,36 @@ func SetBackupCreateStatus(fb *finv1.FinBackup, cephNamespace string, inProgress
 	backupCreateStatus.WithLabelValues(cephNamespace, fb.Spec.PVCNamespace, fb.Spec.PVC, backupKindIncremental).Set(incrementalValue)
 }
 
+// SetBackupStatusCondition reports every condition of the FinBackup, setting the series
+// of its current status to 1 and those of the other statuses to 0.
+func SetBackupStatusCondition(fb *finv1.FinBackup, cephNamespace string) {
+	if fb == nil {
+		return
+	}
+	statuses := []metav1.ConditionStatus{metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionUnknown}
+	for _, cond := range fb.Status.Conditions {
+		for _, status := range statuses {
+			value := 0.0
+			if cond.Status == status {
+				value = 1.0
+			}
+			backupStatusCondition.WithLabelValues(
+				cephNamespace, fb.Namespace, fb.Name, fb.Spec.PVCNamespace, fb.Spec.PVC, cond.Type, string(status),
+			).Set(value)
+		}
+	}
+}
+
+// DeleteBackupStatusCondition deletes every series of the FinBackup named by name. It needs
+// only the name, so that it works after the FinBackup is gone.
+func DeleteBackupStatusCondition(name types.NamespacedName, cephNamespace string) {
+	backupStatusCondition.DeletePartialMatch(prometheus.Labels{
+		cephNSLabel:    cephNamespace,
+		nsLabel:        name.Namespace,
+		finbackupLabel: name.Name,
+	})
+}
+
 func SetRestoreInfo(fr *finv1.FinRestore, cephNamespace, pvcNamespace, pvcName string) {
 	if fr == nil {
 		return
@@ -231,6 +271,7 @@ func Register() {
 			finbackupconfigInfo,
 			backupCreateStatus,
 			backupDurationSeconds,
+			backupStatusCondition,
 			restoreInfo,
 			restoreStatusCondition,
 			restoreCreationTimeStamp,
