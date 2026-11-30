@@ -2709,6 +2709,131 @@ var _ = Describe("fin_backup_create_status metric", Ordered, func() {
 	})
 })
 
+var _ = Describe("fin_backup_status_condition metric", Ordered, func() {
+	var stopFunc context.CancelFunc
+
+	BeforeAll(func(ctx SpecContext) {
+		finmetrics.Register()
+		rbdRepo := fake.NewRBDRepository2(rbdPoolName, rbdImageName)
+		mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+			Scheme:     scheme.Scheme,
+			Metrics:    metricsserver.Options{BindAddress: "0"},
+			Controller: configv1.Controller{SkipNameValidation: ptr.To(true)},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		reconciler := &FinBackupReconciler{
+			Client:                  mgr.GetClient(),
+			Scheme:                  mgr.GetScheme(),
+			cephClusterNamespace:    cephNamespace,
+			podImage:                podImage,
+			maxPartSize:             &defaultMaxPartSize,
+			snapRepo:                rbdRepo,
+			imageLocker:             rbdRepo,
+			rawImgExpansionUnitSize: 100 * 1 << 20,
+			rawChecksumChunkSize:    testRawChecksumChunkSize,
+			diffChecksumChunkSize:   testDiffChecksumChunkSize,
+		}
+		Expect(reconciler.SetupWithManager(mgr)).To(Succeed())
+
+		mgrCtx, cancel := context.WithCancel(context.Background())
+		stopFunc = cancel
+		go func() {
+			defer GinkgoRecover()
+			Expect(mgr.Start(mgrCtx)).To(Succeed(), "failed to run controller")
+		}()
+	})
+
+	AfterAll(func() {
+		stopFunc()
+	})
+
+	seriesOf := func(fb *finv1.FinBackup) map[string]string {
+		return map[string]string{
+			"ceph_namespace": cephNamespace,
+			"namespace":      fb.Namespace,
+			"finbackup":      fb.Name,
+		}
+	}
+
+	Context("of a FinBackup managed by this instance", func() {
+		var fb *finv1.FinBackup
+
+		waitCondition := func(condition string, status metav1.ConditionStatus) {
+			GinkgoHelper()
+			labels := seriesOf(fb)
+			labels["condition"] = condition
+			labels["status"] = string(status)
+			Eventually(func(g Gomega) {
+				value, err := gatherGauge("fin_backup_status_condition", labels)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(value).To(Equal(1.0))
+			}, "5s", "0.1s").Should(Succeed())
+		}
+
+		BeforeEach(func(ctx SpecContext) {
+			pvc, pv := NewPVCAndPV(normalSC, userNamespace, utils.GetUniqueName("pvc-"), utils.GetUniqueName("pv-"), rbdImageName)
+			Expect(k8sClient.Create(ctx, pvc)).Should(Succeed())
+			Expect(k8sClient.Create(ctx, pv)).Should(Succeed())
+
+			fb = NewFinBackup(workNamespace, utils.GetUniqueName("fb-"), pvc.Name, pvc.Namespace, "test-node")
+			Expect(k8sClient.Create(ctx, fb)).Should(Succeed())
+			MakeFinBackupStoredToNode(ctx, fb)
+			waitCondition(finv1.BackupConditionStoredToNode, metav1.ConditionTrue)
+		})
+
+		It("should report Verified=False when fsck fails", func(ctx SpecContext) {
+			makeJobFailWithExitCode(ctx, verificationJobName(fb), 3)
+			waitCondition(finv1.BackupConditionVerified, metav1.ConditionFalse)
+
+			ForceDeleteFinBackupAndWaitForRemoved(ctx, fb)
+		})
+
+		It("should report ChecksumMismatched=True although reconciliation stops on it", func(ctx SpecContext) {
+			makeJobFailWithExitCode(ctx, verificationJobName(fb), 2)
+			waitCondition(finv1.BackupConditionChecksumMismatched, metav1.ConditionTrue)
+
+			ForceDeleteFinBackupAndWaitForRemoved(ctx, fb)
+		})
+
+		It("should delete the series when a MetadataCorrupted FinBackup is removed by hand", func(ctx SpecContext) {
+			makeJobFailWithExitCode(ctx, verificationJobName(fb), 4)
+			waitCondition(finv1.BackupConditionMetadataCorrupted, metav1.ConditionTrue)
+
+			ForceDeleteFinBackupAndWaitForRemoved(ctx, fb)
+
+			Eventually(func(g Gomega) {
+				_, err := gatherGauge("fin_backup_status_condition", seriesOf(fb))
+				g.Expect(err).To(MatchError(errMetricNotFound))
+			}, "5s", "0.1s").Should(Succeed())
+		})
+	})
+
+	It("should delete the series of a FinBackup that is not managed by this instance", func(ctx SpecContext) {
+		pvc, pv := NewPVCAndPV(otherSC, userNamespace, utils.GetUniqueName("pvc-"), utils.GetUniqueName("pv-"), rbdImageName)
+		Expect(k8sClient.Create(ctx, pvc)).Should(Succeed())
+		Expect(k8sClient.Create(ctx, pv)).Should(Succeed())
+		fb := NewFinBackup(workNamespace, utils.GetUniqueName("fb-"), pvc.Name, pvc.Namespace, "test-node")
+
+		// Stands in for a series reported while the FinBackup was still managed here, before
+		// its PVC moved to another cluster.
+		reported := fb.DeepCopy()
+		reported.Status.Conditions = []metav1.Condition{
+			{Type: finv1.BackupConditionVerified, Status: metav1.ConditionFalse},
+		}
+		finmetrics.SetBackupStatusCondition(reported, cephNamespace)
+		_, err := gatherGauge("fin_backup_status_condition", seriesOf(fb))
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(k8sClient.Create(ctx, fb)).Should(Succeed())
+		Eventually(func(g Gomega) {
+			_, err := gatherGauge("fin_backup_status_condition", seriesOf(fb))
+			g.Expect(err).To(MatchError(errMetricNotFound))
+		}, "5s", "0.1s").Should(Succeed())
+
+		Expect(k8sClient.Delete(ctx, fb)).Should(Succeed())
+	})
+})
+
 var _ = Describe("should limit backup job concurrency", Ordered, func() {
 	startController := func(ctx SpecContext, maxBackupJobs uint64) {
 		rbdRepo := fake.NewRBDRepository2(rbdPoolName, rbdImageName)
