@@ -140,6 +140,7 @@ type RBDRepository interface {
 	ApplyDiffToBlockDevice(blockDevicePath, diffFilePath, fromSnapName, toSnapName string, diffChecksumChunkSize uint64, enableChecksumVerify bool) error
 
 	// ApplyDiffToRawImage applies the difference from the diff file to the raw image file.
+	// When checksum verification is enabled, the checksum file is synced on success; the caller must sync rawImageFilePath before recording progress.
 	ApplyDiffToRawImage(rawImageFilePath, diffFilePath, fromSnapName, toSnapName string, expansionUnitSize, rawChecksumChunkSize, diffChecksumChunkSize uint64, enableChecksumVerify bool) error
 }
 
