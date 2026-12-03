@@ -895,3 +895,42 @@ func Test_loopApplyDiff_RemovesDiffPartFiles(t *testing.T) {
 	// Verify privateData.NextPatchPart is updated correctly
 	assert.Equal(t, numParts, privateData.NextPatchPart)
 }
+
+func Test_IncrementalBackup_Error_ChecksumChunkSizeMismatchBeforeStoring(t *testing.T) {
+	// Description:
+	//   An incremental backup with a diff checksum chunk size that differs from
+	//   the existing backup data fails before any diff part is stored.
+	//
+	// Arrange:
+	//   - A full backup.
+	//   - An incremental backup input with a different diff checksum chunk size.
+	//
+	// Act:
+	//   Run the incremental backup.
+	//
+	// Assert:
+	//   - The backup fails.
+	//   - No diff part file or checksum file exists.
+	//   - nextStorePart stays 0.
+
+	// Arrange
+	cfg := setup(t, &setupInput{})
+	require.NoError(t, NewBackup(cfg.fullBackupInput).Perform())
+
+	in := *cfg.incrementalBackupInput
+	in.DiffChecksumChunkSize *= 2
+
+	// Act
+	err := NewBackup(&in).Perform()
+
+	// Assert
+	require.ErrorContains(t, err, "checksum chunk size does not match")
+	partCount := int(math.Ceil(float64(cfg.incrementalSnapshot.Size) / float64(in.MaxPartSize)))
+	for i := range partCount {
+		assert.NoFileExists(t, cfg.nlvRepo.GetDiffPartPath(in.TargetSnapshotID, i))
+		assert.NoFileExists(t, cfg.nlvRepo.GetDiffChecksumPath(in.TargetSnapshotID, i))
+	}
+	privateData, err := getBackupPrivateData(cfg.finRepo, in.ActionUID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, privateData.NextStorePart)
+}
