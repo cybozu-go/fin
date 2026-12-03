@@ -96,13 +96,12 @@ func backupJobMain() error {
 		return fmt.Errorf("BACKUP_TARGET_PVC_UID environment variable is not set")
 	}
 
-	maxPartSizeStr := os.Getenv("MAX_PART_SIZE")
-	if maxPartSizeStr == "" {
-		return fmt.Errorf("MAX_PART_SIZE environment variable is not set")
-	}
-	maxPartSize, err := strconv.ParseUint(maxPartSizeStr, 10, 64)
+	maxPartSize, err := getUint64FromEnv("MAX_PART_SIZE")
 	if err != nil {
-		return fmt.Errorf("invalid MAX_PART_SIZE: %w", err)
+		return err
+	}
+	if maxPartSize == 0 {
+		return fmt.Errorf("MAX_PART_SIZE must be greater than 0")
 	}
 
 	expansionUnitSize, err := getExpansionUnitSize()
