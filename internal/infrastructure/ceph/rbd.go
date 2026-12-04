@@ -367,6 +367,14 @@ func applyDiffToRawImage(
 		return fmt.Errorf("failed to apply diff records to %q: %w", rawImageFilePath, err)
 	}
 
+	// Callers sync only the raw image before checkpointing, and entire-chunk writes do not sync
+	// the checksum file themselves.
+	if rawChecksumFile != nil {
+		if err := rawChecksumFile.Sync(); err != nil {
+			return fmt.Errorf("failed to sync checksum file: %w", err)
+		}
+	}
+
 	return nil
 }
 
