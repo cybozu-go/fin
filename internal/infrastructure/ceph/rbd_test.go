@@ -1999,3 +1999,102 @@ func zerooutWholeBlockDevice(t *testing.T, path string) {
 	err = unix.IoctlSetInt(int(file.Fd()), unix.BLKZEROOUT, int(uintptr(unsafe.Pointer(&discardRange[0]))))
 	require.NoError(t, err)
 }
+
+func TestApplyDiffToRawImage_RecoversWhenChecksumCoversAllPartialWritesOfPart(t *testing.T) {
+	// raw.img is synced only after the whole part, so a crash can leave each chunk checksum
+	// covering every partial write of the part while the data holds any subset of them.
+	// Earlier versions could also leave it covering only the first writes of the part.
+	type write struct {
+		offset uint64
+		data   []byte
+	}
+	imageWith := func(writes ...write) []byte {
+		buf := make([]byte, 2*rawChecksumChunkSize)
+		for _, w := range writes {
+			copy(buf[w.offset:], w.data)
+		}
+		return buf
+	}
+
+	sameChunkA := write{offset: 0, data: []byte("AAAA")}
+	sameChunkB := write{offset: 8, data: []byte("BBBB")}
+	crossingA := write{offset: rawChecksumChunkSize - 4, data: []byte("AAAAAAAA")}
+	nextChunkB := write{offset: rawChecksumChunkSize + 8, data: []byte("BBBB")}
+
+	tests := []struct {
+		name    string
+		records []write
+		data    []byte
+		// checksummed is the writes the stored checksums cover; nil means all records.
+		checksummed []write
+	}{
+		{name: "same chunk, data is old", records: []write{sameChunkA, sameChunkB}, data: imageWith()},
+		{name: "same chunk, data has only A", records: []write{sameChunkA, sameChunkB}, data: imageWith(sameChunkA)},
+		{name: "same chunk, data has only B", records: []write{sameChunkA, sameChunkB}, data: imageWith(sameChunkB)},
+		{name: "A crosses into B's chunk, data is old", records: []write{crossingA, nextChunkB}, data: imageWith()},
+		{name: "A crosses into B's chunk, data has only A", records: []write{crossingA, nextChunkB}, data: imageWith(crossingA)},
+		{
+			name:        "same chunk, checksum covers only A, data is old",
+			records:     []write{sameChunkA, sameChunkB},
+			data:        imageWith(),
+			checksummed: []write{sameChunkA},
+		},
+		{
+			name:        "A crosses into B's chunk, checksum covers only A, data is old",
+			records:     []write{crossingA, nextChunkB},
+			data:        imageWith(),
+			checksummed: []write{crossingA},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			want := imageWith(tt.records...)
+			checksummed := want
+			if tt.checksummed != nil {
+				checksummed = imageWith(tt.checksummed...)
+			}
+			rawImageFilePath := getRawImagePathForTest(t)
+			require.NoError(t, os.WriteFile(rawImageFilePath, tt.data, 0644))
+			createRawChecksumFileForTest(t, rawImageFilePath)
+
+			rawChecksumFile, err := os.OpenFile(getChecksumFilePath(rawImageFilePath), os.O_RDWR, 0644)
+			require.NoError(t, err)
+			for i := range uint64(2) {
+				chunk := checksummed[i*rawChecksumChunkSize : (i+1)*rawChecksumChunkSize]
+				require.NoError(t, writeChecksumAtChunk(rawChecksumFile, i, xxhash.Sum64(chunk)))
+			}
+			require.NoError(t, rawChecksumFile.Close())
+
+			var records []*diffgenerator.DataRecord
+			for _, w := range tt.records {
+				records = append(records, diffgenerator.NewUpdatedDataRecord(w.offset, uint64(len(w.data)), w.data))
+			}
+			diffReader, err := diffgenerator.Run(
+				diffgenerator.WithFromSnapName("fromSnap"),
+				diffgenerator.WithToSnapName("toSnap"),
+				diffgenerator.WithImageSize(2*rawChecksumChunkSize),
+				diffgenerator.WithRecords(records),
+			)
+			require.NoError(t, err)
+
+			err = applyDiffToRawImage(
+				rawImageFilePath, diffReader, "fromSnap", "toSnap",
+				expansionUnitSize, rawChecksumChunkSize, true,
+			)
+			require.NoError(t, err)
+
+			got, err := os.ReadFile(rawImageFilePath)
+			require.NoError(t, err)
+			assert.Equal(t, want, got[:2*rawChecksumChunkSize])
+
+			rawChecksumFile, err = os.Open(getChecksumFilePath(rawImageFilePath))
+			require.NoError(t, err)
+			defer func() { _ = rawChecksumFile.Close() }()
+			for i := range uint64(2) {
+				stored, err := readChecksumAtIndex(rawChecksumFile, i)
+				require.NoError(t, err)
+				assert.Equal(t, xxhash.Sum64(want[i*rawChecksumChunkSize:(i+1)*rawChecksumChunkSize]), stored)
+			}
+		})
+	}
+}

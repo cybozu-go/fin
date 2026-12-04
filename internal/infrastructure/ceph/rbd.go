@@ -489,6 +489,12 @@ func applyDiffDataRecords(
 					writeEndPos := min(offset+length, chunkEndPos)
 					writeSize := writeEndPos - writeStartPos
 
+					if partial.loaded && partial.index != chunkIndex {
+						if err := partial.flush(dstFile, rawChecksumFile); err != nil {
+							return err
+						}
+					}
+
 					if writeSize == rawChecksumChunkSize {
 						if err := processEntireChunkWrite(
 							dstFile,
@@ -502,19 +508,18 @@ func applyDiffDataRecords(
 							return err
 						}
 					} else {
-						if err := partial.load(
-							dstFile,
-							rawChecksumFile,
-							chunkIndex,
-							chunkStartPos,
-							rawChecksumChunkSize,
-						); err != nil {
-							return err
+						if !partial.loaded {
+							if err := partial.load(
+								dstFile,
+								rawChecksumFile,
+								chunkIndex,
+								chunkStartPos,
+								rawChecksumChunkSize,
+							); err != nil {
+								return err
+							}
 						}
 						if err := partial.apply(diffFileReader, tag, writeStartPos, writeSize); err != nil {
-							return err
-						}
-						if err := partial.flush(dstFile, rawChecksumFile); err != nil {
 							return err
 						}
 					}
@@ -548,6 +553,9 @@ func applyDiffDataRecords(
 			}
 
 		case 'e': // END
+			if partial.loaded {
+				return partial.flush(dstFile, rawChecksumFile)
+			}
 			return nil
 
 		default:
@@ -609,6 +617,8 @@ func processEntireChunkWrite(
 	return nil
 }
 
+// partialChunk merges the partial writes of a part to one chunk. Callers sync raw.img only after the
+// whole part, and the recovery check in flush allows the synced checksum to be at most one step ahead.
 type partialChunk struct {
 	loaded      bool
 	index       uint64
@@ -618,6 +628,8 @@ type partialChunk struct {
 	csumCurrent uint64
 	dirtyStart  uint64
 	dirtyEnd    uint64
+	// csumApplied holds the checksum of the chunk after each partial write applied so far.
+	csumApplied []uint64
 }
 
 func (c *partialChunk) load(
@@ -652,6 +664,7 @@ func (c *partialChunk) load(
 	c.csumCurrent = xxhash.Sum64(c.buf)
 	c.dirtyStart = rawChecksumChunkSize
 	c.dirtyEnd = 0
+	c.csumApplied = c.csumApplied[:0]
 	return nil
 }
 
@@ -677,6 +690,7 @@ func (c *partialChunk) apply(diffFileReader *bufio.Reader, tag byte, writeStartP
 
 	c.dirtyStart = min(c.dirtyStart, bufOffset)
 	c.dirtyEnd = max(c.dirtyEnd, bufOffset+writeSize)
+	c.csumApplied = append(c.csumApplied, xxhash.Sum64(c.buf))
 	return nil
 }
 
@@ -695,6 +709,9 @@ func (c *partialChunk) flush(rawFile *os.File, rawChecksumFile *os.File) error {
 		// Checksum already advanced; data will be rewritten below.
 	} else if csumStored == csumCurrent && csumUpdated != csumCurrent {
 		// Data and checksum both still old; proceed with the write.
+	} else if slices.Contains(c.csumApplied, csumStored) {
+		// Earlier versions synced the checksum after each partial write, so a crash could leave it
+		// after only some of the writes; the data cannot hold any later write.
 	} else {
 		return ErrChecksumMismatch
 	}
