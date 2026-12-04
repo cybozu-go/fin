@@ -153,7 +153,7 @@ func (r *Restore) loopCopyChunk(privateData *restorePrivateData, rawImageSize ui
 		}
 
 		if err := job.SyncData(restoreVolPath); err != nil {
-			return fmt.Errorf("failed to sync %q: %w", restoreVolPath, err)
+			return err
 		}
 
 		privateData.NextRawImageChunk = i + 1
@@ -210,7 +210,7 @@ func (r *Restore) loopApplyDiff(
 		}
 
 		if err := job.SyncData(restoreVolPath); err != nil {
-			return fmt.Errorf("failed to sync %q: %w", restoreVolPath, err)
+			return err
 		}
 
 		privateData.NextDiffPart = i + 1
