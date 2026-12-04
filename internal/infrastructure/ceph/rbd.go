@@ -415,6 +415,7 @@ func applyDiffDataRecords(
 	fileSize := stat.Size()
 	prevOffset := uint64(0)
 	prevLength := uint64(0)
+	var partial partialChunk
 
 	for {
 		tag, err := diffFileReader.ReadByte()
@@ -501,17 +502,19 @@ func applyDiffDataRecords(
 							return err
 						}
 					} else {
-						if err := processPartialChunkWrite(
+						if err := partial.load(
 							dstFile,
 							rawChecksumFile,
-							diffFileReader,
-							tag,
 							chunkIndex,
 							chunkStartPos,
-							writeStartPos,
-							writeSize,
 							rawChecksumChunkSize,
 						); err != nil {
+							return err
+						}
+						if err := partial.apply(diffFileReader, tag, writeStartPos, writeSize); err != nil {
+							return err
+						}
+						if err := partial.flush(dstFile, rawChecksumFile); err != nil {
 							return err
 						}
 					}
@@ -606,45 +609,61 @@ func processEntireChunkWrite(
 	return nil
 }
 
-func processPartialChunkWrite(
+type partialChunk struct {
+	loaded      bool
+	index       uint64
+	startPos    uint64
+	buf         []byte
+	csumStored  uint64
+	csumCurrent uint64
+	dirtyStart  uint64
+	dirtyEnd    uint64
+}
+
+func (c *partialChunk) load(
 	rawFile *os.File,
 	rawChecksumFile *os.File,
-	diffFileReader *bufio.Reader,
-	tag byte,
 	chunkIndex uint64,
 	chunkStartPos uint64,
-	writeStartPos uint64,
-	writeSize uint64,
 	rawChecksumChunkSize uint64,
 ) error {
-	// Read the raw image checksum and its current chunk contents.
 	csumStored, err := readChecksumAtIndex(rawChecksumFile, chunkIndex)
 	if err != nil {
 		return err
 	}
-	chunkBuf := make([]byte, rawChecksumChunkSize)
+	if uint64(len(c.buf)) != rawChecksumChunkSize {
+		c.buf = make([]byte, rawChecksumChunkSize)
+	} else {
+		clear(c.buf)
+	}
 	if _, err := rawFile.Seek(int64(chunkStartPos), io.SeekStart); err != nil {
 		return fmt.Errorf("failed to seek to chunk start: %w", err)
 	}
-	if _, err := io.ReadFull(rawFile, chunkBuf); err != nil {
+	if _, err := io.ReadFull(rawFile, c.buf); err != nil {
 		if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return fmt.Errorf("failed to read current chunk data: %w", err)
 		}
 	}
 
-	csumCurrent := xxhash.Sum64(chunkBuf)
+	c.loaded = true
+	c.index = chunkIndex
+	c.startPos = chunkStartPos
+	c.csumStored = csumStored
+	c.csumCurrent = xxhash.Sum64(c.buf)
+	c.dirtyStart = rawChecksumChunkSize
+	c.dirtyEnd = 0
+	return nil
+}
 
-	// Compute the offset between chunkStartPos (chunk start) and writeStartPos (write start)
-	bufOffset := writeStartPos - chunkStartPos
-
-	// Update chunkBuf according to record type
+func (c *partialChunk) apply(diffFileReader *bufio.Reader, tag byte, writeStartPos, writeSize uint64) error {
+	bufOffset := writeStartPos - c.startPos
+	writeBuf := c.buf[bufOffset : bufOffset+writeSize]
 	if tag == 'w' { // UPDATED DATA
-		writeBuf := chunkBuf[bufOffset : bufOffset+writeSize]
 		if _, err := io.ReadFull(diffFileReader, writeBuf); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return fmt.Errorf(
 					"diff data truncated (chunk=%d, needed=%d): %w",
-					chunkIndex, writeSize, err,
+					c.index, writeSize, err,
 				)
 			}
 			if errors.Is(err, csumio.ErrChecksumMismatch) {
@@ -653,12 +672,18 @@ func processPartialChunkWrite(
 			return fmt.Errorf("failed to read partial chunk data: %w", err)
 		}
 	} else { // ZERO DATA
-		for i := bufOffset; i < bufOffset+writeSize; i++ {
-			chunkBuf[i] = 0
-		}
+		clear(writeBuf)
 	}
 
-	csumUpdated := xxhash.Sum64(chunkBuf)
+	c.dirtyStart = min(c.dirtyStart, bufOffset)
+	c.dirtyEnd = max(c.dirtyEnd, bufOffset+writeSize)
+	return nil
+}
+
+func (c *partialChunk) flush(rawFile *os.File, rawChecksumFile *os.File) error {
+	c.loaded = false
+	csumStored, csumCurrent := c.csumStored, c.csumCurrent
+	csumUpdated := xxhash.Sum64(c.buf)
 
 	// Crash-safe update method: csumStored reflects raw.img.csum, csumCurrent is the data we read,
 	// and csumUpdated is what the data will look like after applying the diff. Comparing them lets
@@ -675,7 +700,7 @@ func processPartialChunkWrite(
 	}
 
 	// Update the checksum first.
-	if err := writeChecksumAtChunk(rawChecksumFile, chunkIndex, csumUpdated); err != nil {
+	if err := writeChecksumAtChunk(rawChecksumFile, c.index, csumUpdated); err != nil {
 		return err
 	}
 
@@ -685,10 +710,10 @@ func processPartialChunkWrite(
 	}
 
 	// Once the checksum is persisted we can safely overwrite the raw.img.
-	if _, err := rawFile.Seek(int64(writeStartPos), io.SeekStart); err != nil {
+	if _, err := rawFile.Seek(int64(c.startPos+c.dirtyStart), io.SeekStart); err != nil {
 		return fmt.Errorf("failed to seek to write start: %w", err)
 	}
-	if _, err := rawFile.Write(chunkBuf[bufOffset : bufOffset+writeSize]); err != nil {
+	if _, err := rawFile.Write(c.buf[c.dirtyStart:c.dirtyEnd]); err != nil {
 		return fmt.Errorf("failed to write updated chunk data: %w", err)
 	}
 
