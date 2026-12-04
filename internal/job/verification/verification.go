@@ -256,7 +256,7 @@ func (v *Verification) loopApplyDiff(
 		}
 
 		if err := job.SyncData(instantVerifyImagePath); err != nil {
-			return fmt.Errorf("failed to sync %q: %w", instantVerifyImagePath, err)
+			return err
 		}
 
 		if err := v.setPrivateData(i + 1); err != nil {

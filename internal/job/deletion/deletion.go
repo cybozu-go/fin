@@ -148,7 +148,7 @@ func (d *Deletion) applyAllDiffParts(
 		}
 
 		if err := job.SyncData(rawImagePath); err != nil {
-			return fmt.Errorf("failed to sync %q: %w", rawImagePath, err)
+			return err
 		}
 
 		// Update the next patch number for retry purposes

@@ -278,10 +278,10 @@ func (b *Backup) loopExportDiff(
 		}
 
 		if err := job.SyncData(diffPartPath); err != nil {
-			return fmt.Errorf("failed to sync %q: %w", diffPartPath, err)
+			return err
 		}
 		if err := job.SyncData(diffChecksumPath); err != nil {
-			return fmt.Errorf("failed to sync %q: %w", diffChecksumPath, err)
+			return err
 		}
 
 		privateData.NextStorePart = i + 1
@@ -361,7 +361,7 @@ func (b *Backup) loopApplyDiff(privateData *backupPrivateData, targetSnapshot *m
 		}
 
 		if err := job.SyncData(rawImagePath); err != nil {
-			return fmt.Errorf("failed to sync %q: %w", rawImagePath, err)
+			return err
 		}
 
 		privateData.NextPatchPart = i + 1
