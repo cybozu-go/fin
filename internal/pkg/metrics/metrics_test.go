@@ -68,3 +68,85 @@ func TestFinBackupConfigInfo(t *testing.T) {
 	DeleteFinBackupConfigInfo(client.ObjectKeyFromObject(fbc), testCephNS)
 	requireFinBackupConfigInfo(t, other)
 }
+
+func newFinBackup(name string, conds ...metav1.Condition) *finv1.FinBackup {
+	return &finv1.FinBackup{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns"},
+		Spec:       finv1.FinBackupSpec{PVC: "pvc", PVCNamespace: "pvc-ns"},
+		Status:     finv1.FinBackupStatus{Conditions: conds},
+	}
+}
+
+func requireBackupStatusCondition(t *testing.T, expected string) {
+	t.Helper()
+	header := "# HELP fin_backup_status_condition Current status condition per FinBackup. The status label is True, False or Unknown, as in the API\n" +
+		"# TYPE fin_backup_status_condition gauge\n"
+	if expected == "" {
+		header = ""
+	}
+	require.NoError(t, testutil.CollectAndCompare(backupStatusCondition, strings.NewReader(header+expected)))
+}
+
+func backupStatusConditionSeries(
+	cephNS string, fb *finv1.FinBackup, condition string, current metav1.ConditionStatus,
+) string {
+	var s string
+	for _, status := range []metav1.ConditionStatus{metav1.ConditionFalse, metav1.ConditionTrue, metav1.ConditionUnknown} {
+		value := 0
+		if status == current {
+			value = 1
+		}
+		s += fmt.Sprintf(
+			"fin_backup_status_condition{ceph_namespace=%q,condition=%q,finbackup=%q,namespace=%q,pvc=%q,pvc_namespace=%q,status=%q} %d\n",
+			cephNS, condition, fb.Name, fb.Namespace, fb.Spec.PVC, fb.Spec.PVCNamespace, status, value)
+	}
+	return s
+}
+
+func TestBackupStatusCondition(t *testing.T) {
+	backupStatusCondition.Reset()
+	t.Cleanup(backupStatusCondition.Reset)
+
+	failed := newFinBackup("failed",
+		metav1.Condition{Type: finv1.BackupConditionStoredToNode, Status: metav1.ConditionTrue},
+		metav1.Condition{Type: finv1.BackupConditionVerified, Status: metav1.ConditionFalse},
+	)
+	corrupted := newFinBackup("corrupted",
+		metav1.Condition{Type: finv1.BackupConditionChecksumMismatched, Status: metav1.ConditionTrue},
+	)
+	SetBackupStatusCondition(failed, testCephNS)
+	SetBackupStatusCondition(corrupted, testCephNS)
+	requireBackupStatusCondition(t,
+		backupStatusConditionSeries(testCephNS, corrupted, finv1.BackupConditionChecksumMismatched, metav1.ConditionTrue)+
+			backupStatusConditionSeries(testCephNS, failed, finv1.BackupConditionStoredToNode, metav1.ConditionTrue)+
+			backupStatusConditionSeries(testCephNS, failed, finv1.BackupConditionVerified, metav1.ConditionFalse))
+
+	// A status change moves the 1 to the series of the new status.
+	failed.Status.Conditions[1].Status = metav1.ConditionTrue
+	SetBackupStatusCondition(failed, testCephNS)
+	requireBackupStatusCondition(t,
+		backupStatusConditionSeries(testCephNS, corrupted, finv1.BackupConditionChecksumMismatched, metav1.ConditionTrue)+
+			backupStatusConditionSeries(testCephNS, failed, finv1.BackupConditionStoredToNode, metav1.ConditionTrue)+
+			backupStatusConditionSeries(testCephNS, failed, finv1.BackupConditionVerified, metav1.ConditionTrue))
+
+	// Only the series of the deleted FinBackup go away.
+	DeleteBackupStatusCondition(client.ObjectKeyFromObject(failed), testCephNS)
+	requireBackupStatusCondition(t,
+		backupStatusConditionSeries(testCephNS, corrupted, finv1.BackupConditionChecksumMismatched, metav1.ConditionTrue))
+
+	DeleteBackupStatusCondition(client.ObjectKeyFromObject(corrupted), testCephNS)
+	requireBackupStatusCondition(t, "")
+}
+
+func TestDeleteBackupStatusConditionKeepsOtherCephNamespace(t *testing.T) {
+	backupStatusCondition.Reset()
+	t.Cleanup(backupStatusCondition.Reset)
+
+	fb := newFinBackup("fb", metav1.Condition{Type: finv1.BackupConditionVerified, Status: metav1.ConditionFalse})
+	SetBackupStatusCondition(fb, testCephNS)
+	SetBackupStatusCondition(fb, "other-ceph")
+
+	DeleteBackupStatusCondition(client.ObjectKeyFromObject(fb), testCephNS)
+	requireBackupStatusCondition(t,
+		backupStatusConditionSeries("other-ceph", fb, finv1.BackupConditionVerified, metav1.ConditionFalse))
+}
