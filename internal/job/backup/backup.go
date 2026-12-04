@@ -304,7 +304,11 @@ func (b *Backup) validateChecksumChunkSizeConsistency() error {
 			metadata.DiffChecksumChunkSize == int64(b.diffChecksumChunkSize)) {
 		return nil
 	}
-	return fmt.Errorf("checksum chunk size does not match existing backup data")
+	return fmt.Errorf(
+		"checksum chunk size does not match existing backup data: raw %d (existing %d), diff %d (existing %d)",
+		b.rawChecksumChunkSize, metadata.RawChecksumChunkSize,
+		b.diffChecksumChunkSize, metadata.DiffChecksumChunkSize,
+	)
 }
 
 func (b *Backup) declareStoringCompleted(targetSnapshot *model.RBDSnapshot) error {

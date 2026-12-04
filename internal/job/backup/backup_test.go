@@ -909,7 +909,8 @@ func Test_IncrementalBackup_Error_ChecksumChunkSizeMismatchBeforeStoring(t *test
 	//   Run the incremental backup.
 	//
 	// Assert:
-	//   - The backup fails.
+	//   - The backup fails with an error that names the configured and existing
+	//     diff checksum chunk sizes.
 	//   - No diff part file or checksum file exists.
 	//   - nextStorePart stays 0.
 
@@ -925,6 +926,8 @@ func Test_IncrementalBackup_Error_ChecksumChunkSizeMismatchBeforeStoring(t *test
 
 	// Assert
 	require.ErrorContains(t, err, "checksum chunk size does not match")
+	assert.ErrorContains(t, err, fmt.Sprintf("diff %d (existing %d)",
+		in.DiffChecksumChunkSize, cfg.incrementalBackupInput.DiffChecksumChunkSize))
 	partCount := int(math.Ceil(float64(cfg.incrementalSnapshot.Size) / float64(in.MaxPartSize)))
 	for i := range partCount {
 		assert.NoFileExists(t, cfg.nlvRepo.GetDiffPartPath(in.TargetSnapshotID, i))
