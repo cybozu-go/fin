@@ -58,7 +58,7 @@ func (r *Restore) Perform() error {
 func (r *Restore) doRestore() error {
 	metadata, err := job.GetBackupMetadata(r.repo)
 	if err != nil {
-		return fmt.Errorf("failed to get backup metadata: %w", err)
+		return err
 	}
 
 	if metadata.PVCUID != r.targetPVCUID {

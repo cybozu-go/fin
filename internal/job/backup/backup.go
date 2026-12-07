@@ -165,7 +165,7 @@ func (b *Backup) decideBackupMode() (string, error) {
 	}
 	if _, err := job.GetBackupMetadata(b.repo); err != nil {
 		if !errors.Is(err, model.ErrNotFound) {
-			return "", fmt.Errorf("failed to get backup metadata: %w", err)
+			return "", err
 		}
 		return modeFull, nil
 	}
@@ -176,7 +176,7 @@ func (b *Backup) prepareFullBackup() error {
 	if _, err := job.GetBackupMetadata(b.repo); err == nil {
 		return fmt.Errorf("backup metadata already exists: %w", err)
 	} else if !errors.Is(err, model.ErrNotFound) {
-		return fmt.Errorf("failed to get backup metadata: %w", err)
+		return err
 	}
 
 	ctx := context.Background()
@@ -213,7 +213,7 @@ func (b *Backup) prepareFullBackup() error {
 func (b *Backup) prepareIncrementalBackup() error {
 	metadata, err := job.GetBackupMetadata(b.repo)
 	if err != nil {
-		return fmt.Errorf("failed to get backup metadata: %w", err)
+		return err
 	}
 	if metadata.PVCUID != b.targetPVCUID {
 		return fmt.Errorf("PVC UID in metadata table (%s) does not match the expected one (%s)",
@@ -298,7 +298,7 @@ func (b *Backup) validateChecksumChunkSizeConsistency() error {
 		if errors.Is(err, model.ErrNotFound) {
 			return nil
 		}
-		return fmt.Errorf("failed to get backup metadata: %w", err)
+		return err
 	}
 
 	if (metadata.RawChecksumChunkSize == 0 &&
@@ -319,7 +319,7 @@ func (b *Backup) declareStoringCompleted(targetSnapshot *model.RBDSnapshot) erro
 	metadata, err := job.GetBackupMetadata(b.repo)
 	if err != nil {
 		if !errors.Is(err, model.ErrNotFound) {
-			return fmt.Errorf("failed to get backup metadata: %w", err)
+			return err
 		}
 		metadata = &job.BackupMetadata{}
 	}
@@ -379,7 +379,7 @@ func (b *Backup) loopApplyDiff(privateData *backupPrivateData, targetSnapshot *m
 func (b *Backup) declareFullBackupApplicationCompleted(targetSnapshot *model.RBDSnapshot) error {
 	metadata, err := job.GetBackupMetadata(b.repo)
 	if err != nil {
-		return fmt.Errorf("failed to get backup metadata: %w", err)
+		return err
 	}
 
 	metadata.PVCUID = b.targetPVCUID

@@ -71,7 +71,7 @@ func (d *Deletion) doDeletion() error {
 		if errors.Is(err, model.ErrNotFound) {
 			return nil
 		}
-		return fmt.Errorf("failed to get backup metadata: %w", err)
+		return err
 	}
 	if metadata.PVCUID != d.targetPVCUID {
 		return fmt.Errorf("target PVC UID %s does not match the expected %s", d.targetPVCUID, metadata.PVCUID)
