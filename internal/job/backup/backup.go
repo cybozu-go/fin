@@ -370,7 +370,7 @@ func (b *Backup) loopApplyDiff(privateData *backupPrivateData, targetSnapshot *m
 		}
 
 		if err := b.nodeLocalVolumeRepo.RemoveDiffPartFile(b.targetSnapshotID, i); err != nil {
-			return fmt.Errorf("failed to remove diff part file: %w", err)
+			return err
 		}
 	}
 	return nil
