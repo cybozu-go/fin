@@ -280,6 +280,9 @@ func (b *Backup) loopExportDiff(
 		if err := job.SyncData(diffPartPath); err != nil {
 			return fmt.Errorf("failed to sync %q: %w", diffPartPath, err)
 		}
+		if err := job.SyncData(diffChecksumPath); err != nil {
+			return fmt.Errorf("failed to sync %q: %w", diffChecksumPath, err)
+		}
 
 		privateData.NextStorePart = i + 1
 		if err := setBackupPrivateData(b.repo, b.actionUID, privateData); err != nil {
