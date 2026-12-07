@@ -243,6 +243,9 @@ func controllerMain(args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to parse MAX_PART_SIZE environment variable: %w", err)
 	}
+	if maxPartSize.Sign() <= 0 {
+		return fmt.Errorf("MAX_PART_SIZE must be greater than 0")
+	}
 	finBackupReconciler := controller.NewFinBackupReconciler(
 		mgr.GetClient(),
 		mgr.GetScheme(),
