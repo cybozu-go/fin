@@ -129,6 +129,7 @@ func backupJobMain() error {
 		K8sClient:                 clientSet,
 		RBDRepo:                   rbdRepo,
 		NodeLocalVolumeRepo:       nlvRepo,
+		DiffPartStorer:            nlvRepo,
 		ActionUID:                 actionUID,
 		TargetRBDPoolName:         rbdPool,
 		TargetRBDImageName:        rbdImageName,
