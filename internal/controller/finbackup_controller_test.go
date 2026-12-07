@@ -41,6 +41,8 @@ var (
 	defaultMaxPartSize               = resource.MustParse("100Mi")
 	testRawChecksumChunkSize  uint64 = 4 * 1024 * 1024
 	testDiffChecksumChunkSize uint64 = 2 * 1024 * 1024
+
+	errMetricNotFound = errors.New("metric not found")
 )
 
 func makeJobFailWithExitCode(ctx SpecContext, jobName string, exitCode int32) {
@@ -2510,13 +2512,13 @@ func Test_snapIDPreconditionSatisfied(t *testing.T) {
 	}
 }
 
-func gatherBackupCreateStatus(pvcNamespace, pvcName, kind string) (float64, error) {
+func gatherGauge(name string, labelSubset map[string]string) (float64, error) {
 	families, err := crtlmetrics.Registry.Gather()
 	if err != nil {
 		return 0, err
 	}
 	for _, mf := range families {
-		if mf.GetName() != "fin_backup_create_status" {
+		if mf.GetName() != name {
 			continue
 		}
 		for _, m := range mf.GetMetric() {
@@ -2524,12 +2526,27 @@ func gatherBackupCreateStatus(pvcNamespace, pvcName, kind string) (float64, erro
 			for _, lp := range m.GetLabel() {
 				labels[lp.GetName()] = lp.GetValue()
 			}
-			if labels["pvc_namespace"] == pvcNamespace && labels["pvc"] == pvcName && labels["backup_create_kind"] == kind {
+			matched := true
+			for k, v := range labelSubset {
+				if got, ok := labels[k]; !ok || got != v {
+					matched = false
+					break
+				}
+			}
+			if matched {
 				return *m.Gauge.Value, nil
 			}
 		}
 	}
-	return 0, errors.New("metric not found")
+	return 0, errMetricNotFound
+}
+
+func gatherBackupCreateStatus(pvcNamespace, pvcName, kind string) (float64, error) {
+	return gatherGauge("fin_backup_create_status", map[string]string{
+		"pvc_namespace":      pvcNamespace,
+		"pvc":                pvcName,
+		"backup_create_kind": kind,
+	})
 }
 
 //nolint:unparam // kind parameter will be used not only for "full" but also "incremental" in the future.
@@ -2678,7 +2695,7 @@ var _ = Describe("fin_backup_create_status metric", Ordered, func() {
 		gaugeVec := finmetrics.BackupCreateStatusMetricForTest()
 		gaugeVec.Reset()
 		_, err := gatherBackupCreateStatus(pvc.Namespace, pvc.Name, "full")
-		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(errMetricNotFound))
 
 		By("starting a new controller")
 		stopFunc = startController()
