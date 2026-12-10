@@ -34,7 +34,7 @@ RUN --mount=type=secret,id=netrc,target=/root/.netrc \
 # cf. https://github.com/cybozu-go/mantle/blob/main/ceph/Dockerfile#L1
 FROM ubuntu:24.04 AS custom-ceph
 
-ARG EXPORT_DIFF_VERSION=20.2.1.1
+ARG EXPORT_DIFF_VERSION
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
