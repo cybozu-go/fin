@@ -52,15 +52,19 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      - name: Get EXPORT_DIFF_VERSION
+        run: |
+          echo "EXPORT_DIFF_VERSION=$(sed -n 's/^EXPORT_DIFF_VERSION := //p' versions.mk)" >> "${GITHUB_ENV}"
+
       # The custom-ceph stage is expensive but rarely changes, so cache it using
-      # the Dockerfile hash. The key is branch-independent, meaning an entry
+      # the Dockerfile hash and EXPORT_DIFF_VERSION. The key is branch-independent, meaning an entry
       # created on the main branch can be restored from any pull request.
       - name: Restore custom-ceph cache
         id: cache-custom-ceph
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/custom-ceph-cache
-          key: custom-ceph-${{ hashFiles('Dockerfile') }}
+          key: custom-ceph-${{ hashFiles('Dockerfile') }}-${{ env.EXPORT_DIFF_VERSION }}
 
       - name: Build custom-ceph stage
         if: steps.cache-custom-ceph.outputs.cache-hit != 'true'
@@ -68,6 +72,8 @@ jobs:
         with:
           context: .
           target: custom-ceph
+          build-args: |
+            EXPORT_DIFF_VERSION=${{ env.EXPORT_DIFF_VERSION }}
           cache-to: type=local,dest=/tmp/custom-ceph-cache
 
       # Only main saves the cache: a PR-saved cache cannot be restored by
@@ -78,7 +84,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/custom-ceph-cache
-          key: custom-ceph-${{ hashFiles('Dockerfile') }}
+          key: custom-ceph-${{ hashFiles('Dockerfile') }}-${{ env.EXPORT_DIFF_VERSION }}
 
       # setup-go does not create .netrc for forked pull requests because they use
       # anonymous mode; authenticated runs create it.
@@ -92,6 +98,7 @@ jobs:
         with:
           build-args: |
             GOPROXY=${{ env.GOPROXY }}
+            EXPORT_DIFF_VERSION=${{ env.EXPORT_DIFF_VERSION }}
           context: .
           tags: controller:latest
           load: true

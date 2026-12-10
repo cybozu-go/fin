@@ -18,6 +18,7 @@ endif
 CONTAINER_TOOL ?= docker
 GOPROXY ?= $(shell go env GOPROXY)
 CONTAINER_BUILD_ARGS := --build-arg 'GOPROXY=$(GOPROXY)'
+CONTAINER_BUILD_ARGS += --build-arg 'EXPORT_DIFF_VERSION=$(EXPORT_DIFF_VERSION)'
 ifneq ($(wildcard $(HOME)/.netrc),)
 CONTAINER_BUILD_ARGS += --secret 'id=netrc,src=$(HOME)/.netrc'
 endif
