@@ -10,6 +10,9 @@ MINIKUBE_VERSION := v1.39.0
 ROOK_CHART_VERSION := v1.19.5
 # https://quay.io/repository/ceph/ceph
 CEPH_IMAGE_VERSION := v20.2.1
+# https://github.com/cybozu-go/mantle/releases
+# The first three fields are the Ceph version, and the fourth is the release number.
+EXPORT_DIFF_VERSION := 20.2.1.1
 # https://github.com/prometheus-operator/kube-prometheus/releases
 KUBE_PROMETHEUS_VERSION := 0.17.0
 # https://github.com/kubernetes-sigs/kustomize/releases
