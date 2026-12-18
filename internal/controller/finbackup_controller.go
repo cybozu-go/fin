@@ -1879,6 +1879,8 @@ func (r *FinBackupReconciler) enqueueFinBackupsOnNode(ctx context.Context, node 
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *FinBackupReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	metrics.InitBackupDurationSeconds()
+
 	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &finv1.FinBackup{}, indexFinBackupNode,
 		func(o client.Object) []string {
 			backup, ok := o.(*finv1.FinBackup)

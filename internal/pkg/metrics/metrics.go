@@ -152,6 +152,13 @@ func FinBackupConfigInfoMetricForTest() *prometheus.GaugeVec {
 	return finbackupconfigInfo
 }
 
+// InitBackupDurationSeconds creates the series with empty labels, without observing, so that
+// backup_duration_seconds_count is exported as 0 even before any backup completes
+// (e.g. right after a controller restart).
+func InitBackupDurationSeconds() {
+	backupDurationSeconds.WithLabelValues("", "", "")
+}
+
 func SetBackupDurationSeconds(fb *finv1.FinBackup, untilCondition, cephNamespace string) {
 	if fb == nil {
 		return
