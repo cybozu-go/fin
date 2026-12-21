@@ -187,6 +187,7 @@ var _ = Describe("FinBackup Controller integration test", Ordered, func() {
 		Expect(err).ToNot(HaveOccurred())
 		reconciler = &FinBackupReconciler{
 			Client:                  mgr.GetClient(),
+			apiReader:               mgr.GetAPIReader(),
 			Scheme:                  mgr.GetScheme(),
 			cephClusterNamespace:    cephNamespace,
 			podImage:                podImage,
@@ -3167,7 +3168,8 @@ func Test_Reconcile_goneNodeOwnership(t *testing.T) {
 					},
 				})
 			}
-			r := &FinBackupReconciler{Client: builder.Build(), cephClusterNamespace: cephNamespace}
+			c := builder.Build()
+			r := &FinBackupReconciler{Client: c, apiReader: c, cephClusterNamespace: cephNamespace}
 
 			// Reconcile rather than reconcileGoneNode: the ownership check runs before the
 			// gone-node branch, so that is where the policy lives.

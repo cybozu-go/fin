@@ -63,6 +63,16 @@ func lookupNode(ctx context.Context, r client.Reader, nodeName string) (types.UI
 	return node.GetUID(), true, nil
 }
 
+// lookupNodeConfirmingAbsence asks the API server before reporting a node as missing: the
+// cache can miss a node created just before this lookup.
+func lookupNodeConfirmingAbsence(ctx context.Context, cache, apiReader client.Reader, nodeName string) (types.UID, bool, error) {
+	uid, exists, err := lookupNode(ctx, cache, nodeName)
+	if err != nil || exists {
+		return uid, exists, err
+	}
+	return lookupNode(ctx, apiReader, nodeName)
+}
+
 // nodeHoldsBackupData treats an empty status.nodeUID as a match: nothing is recorded
 // until the first successful reconcile.
 func nodeHoldsBackupData(backup *finv1.FinBackup, nodeUID types.UID) bool {
