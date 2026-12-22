@@ -237,6 +237,7 @@ func controllerMain(args []string) error {
 
 	// Register custom metrics
 	finmetrics.Register()
+	finmetrics.InitBackupDurationSeconds()
 
 	rbdRepo := ceph.NewRBDRepository()
 	maxPartSize, err := resource.ParseQuantity(os.Getenv("MAX_PART_SIZE"))
