@@ -2788,6 +2788,23 @@ var _ = Describe("metrics per FinBackup", Ordered, func() {
 			ForceDeleteFinBackupAndWaitForRemoved(ctx, fb)
 		})
 
+		It("should report the completion time once the backup is verified", func(ctx SpecContext) {
+			_, err := gatherGauge("fin_backup_completion_timestamp_seconds", seriesOf(fb))
+			Expect(err).To(MatchError(errMetricNotFound))
+
+			MakeFinBackupVerified(ctx, fb)
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(fb), fb)).To(Succeed())
+				verified := meta.FindStatusCondition(fb.Status.Conditions, finv1.BackupConditionVerified)
+				g.Expect(verified).NotTo(BeNil())
+				value, err := gatherGauge("fin_backup_completion_timestamp_seconds", seriesOf(fb))
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(value).To(Equal(float64(verified.LastTransitionTime.Unix())))
+			}, "10s", "0.1s").Should(Succeed())
+
+			ForceDeleteFinBackupAndWaitForRemoved(ctx, fb)
+		})
+
 		It("should report ChecksumMismatched=True although reconciliation stops on it", func(ctx SpecContext) {
 			makeJobFailWithExitCode(ctx, verificationJobName(fb), 2)
 			waitCondition(finv1.BackupConditionChecksumMismatched, metav1.ConditionTrue)
@@ -2808,7 +2825,7 @@ var _ = Describe("metrics per FinBackup", Ordered, func() {
 		})
 	})
 
-	It("should report the snapshot time while the backup is still being stored to the node", func(ctx SpecContext) {
+	It("should report the snapshot and start times while the backup is still being stored to the node", func(ctx SpecContext) {
 		pvc, pv := NewPVCAndPV(normalSC, userNamespace, utils.GetUniqueName("pvc-"), utils.GetUniqueName("pv-"), rbdImageName)
 		Expect(k8sClient.Create(ctx, pvc)).Should(Succeed())
 		Expect(k8sClient.Create(ctx, pv)).Should(Succeed())
@@ -2821,6 +2838,11 @@ var _ = Describe("metrics per FinBackup", Ordered, func() {
 			value, err := gatherGauge("fin_backup_snapshot_creation_timestamp_seconds", seriesOf(fb))
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(value).To(Equal(float64(fb.Status.CreatedAt.Unix())))
+
+			g.Expect(fb.Status.BackupStartTime.IsZero()).To(BeFalse())
+			value, err = gatherGauge("fin_backup_start_timestamp_seconds", seriesOf(fb))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(value).To(Equal(float64(fb.Status.BackupStartTime.Unix())))
 		}, "10s", "0.1s").Should(Succeed())
 		Expect(fb.IsStoredToNode()).To(BeFalse())
 

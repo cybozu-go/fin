@@ -140,8 +140,11 @@ func TestBackupStatusCondition(t *testing.T) {
 }
 
 func TestBackupTimestamps(t *testing.T) {
-	backupSnapshotCreationTimestamp.Reset()
-	t.Cleanup(backupSnapshotCreationTimestamp.Reset)
+	vecs := []*prometheus.GaugeVec{backupSnapshotCreationTimestamp, backupStartTimestamp, backupCompletionTimestamp}
+	for _, vec := range vecs {
+		vec.Reset()
+		t.Cleanup(vec.Reset)
+	}
 	seriesOf := func(fb *finv1.FinBackup, cephNS string) prometheus.Labels {
 		return prometheus.Labels{
 			"ceph_namespace": cephNS, "namespace": fb.Namespace, "finbackup": fb.Name,
@@ -149,9 +152,13 @@ func TestBackupTimestamps(t *testing.T) {
 		}
 	}
 
-	older, newer := newFinBackup("older"), newFinBackup("newer")
+	verified := metav1.Condition{
+		Type: finv1.BackupConditionVerified, Status: metav1.ConditionTrue, LastTransitionTime: metav1.Unix(3, 0),
+	}
+	older, newer := newFinBackup("older", verified), newFinBackup("newer", verified)
 	for _, fb := range []*finv1.FinBackup{older, newer} {
 		fb.Status.CreatedAt = metav1.Unix(1, 0)
+		fb.Status.BackupStartTime = metav1.Unix(2, 0)
 	}
 
 	SetBackupTimestamps(newFinBackup("no-snapshot-yet"), testCephNS)
@@ -159,9 +166,31 @@ func TestBackupTimestamps(t *testing.T) {
 	SetBackupTimestamps(older, "other-ceph")
 	SetBackupTimestamps(newer, testCephNS)
 	DeleteBackupTimestamps(client.ObjectKeyFromObject(older), testCephNS)
-	require.Equal(t, 2, testutil.CollectAndCount(backupSnapshotCreationTimestamp))
-	require.Equal(t, 1.0, testutil.ToFloat64(backupSnapshotCreationTimestamp.With(seriesOf(older, "other-ceph"))))
-	require.Equal(t, 1.0, testutil.ToFloat64(backupSnapshotCreationTimestamp.With(seriesOf(newer, testCephNS))))
+	for i, vec := range vecs {
+		require.Equal(t, 2, testutil.CollectAndCount(vec))
+		require.Equal(t, float64(i+1), testutil.ToFloat64(vec.With(seriesOf(older, "other-ceph"))))
+		require.Equal(t, float64(i+1), testutil.ToFloat64(vec.With(seriesOf(newer, testCephNS))))
+	}
+}
+
+func TestBackupCompletionTime(t *testing.T) {
+	stored, verified := metav1.Unix(1, 0), metav1.Unix(2, 0)
+	for name, tt := range map[string]struct {
+		condition string
+		status    metav1.ConditionStatus
+		expected  metav1.Time
+	}{
+		"verified":             {finv1.BackupConditionVerified, metav1.ConditionTrue, verified},
+		"failed verification":  {finv1.BackupConditionVerified, metav1.ConditionFalse, metav1.Time{}},
+		"verification skipped": {finv1.BackupConditionVerificationSkipped, metav1.ConditionTrue, stored},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tt.expected, backupCompletionTime(newFinBackup("fb",
+				metav1.Condition{Type: finv1.BackupConditionStoredToNode, Status: metav1.ConditionTrue, LastTransitionTime: stored},
+				metav1.Condition{Type: tt.condition, Status: tt.status, LastTransitionTime: verified},
+			)))
+		})
+	}
 }
 
 func TestDeleteBackupStatusConditionKeepsOtherCephNamespace(t *testing.T) {
