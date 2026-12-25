@@ -1627,8 +1627,7 @@ func (r *FinBackupReconciler) reconcileVerification(
 ) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	if r.checkSkipVerificationCondition(backup) {
-		logger.Info("Set metrics and skip verification as per condition")
-		metrics.SetBackupDurationSeconds(backup, finv1.BackupConditionStoredToNode, r.cephClusterNamespace)
+		logger.Info("Skip verification as per condition")
 		return r.skipVerification(ctx, backup)
 	}
 
@@ -1690,13 +1689,16 @@ func (r *FinBackupReconciler) skipVerification(
 	ctx context.Context,
 	backup *finv1.FinBackup,
 ) (ctrl.Result, error) {
-	// set the VerificationSkipped condition to True
-	if _, err := patchFinBackupCondition(ctx, r.Client, backup, metav1.Condition{
-		Type:   finv1.BackupConditionVerificationSkipped,
-		Status: metav1.ConditionTrue,
-		Reason: "AnnotationSet",
-	}); err != nil {
-		return ctrl.Result{}, fmt.Errorf("failed to set FinBackup VerificationSkipped condition: %w", err)
+	// A skipped FinBackup comes here on every reconciliation, but its duration must be counted once.
+	if !backup.IsVerificationSkipped() {
+		if _, err := patchFinBackupCondition(ctx, r.Client, backup, metav1.Condition{
+			Type:   finv1.BackupConditionVerificationSkipped,
+			Status: metav1.ConditionTrue,
+			Reason: "AnnotationSet",
+		}); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to set FinBackup VerificationSkipped condition: %w", err)
+		}
+		metrics.SetBackupDurationSeconds(backup, finv1.BackupConditionStoredToNode, r.cephClusterNamespace)
 	}
 
 	// delete the verification job if it exists

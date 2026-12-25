@@ -16,6 +16,7 @@ import (
 	"github.com/cybozu-go/fin/test/utils"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -1778,7 +1779,8 @@ var _ = Describe("FinBackup Controller Reconcile Test", Ordered, func() {
 		})
 	})
 
-	It("should keep StoredToNode=True when verification is skipped", func(ctx SpecContext) {
+	It("should keep StoredToNode=True and count the duration once when verification is skipped", func(ctx SpecContext) {
+		finmetrics.Register()
 		pvc, pv := NewPVCAndPV(normalSC, userNamespace, utils.GetUniqueName("pvc-"), utils.GetUniqueName("pv-"), rbdImageName)
 		Expect(k8sClient.Create(ctx, pvc)).Should(Succeed())
 		Expect(k8sClient.Create(ctx, pv)).Should(Succeed())
@@ -1805,6 +1807,9 @@ var _ = Describe("FinBackup Controller Reconcile Test", Ordered, func() {
 			Expect(fb.IsStoredToNode()).To(BeTrue())
 		}
 		Expect(fb.IsVerificationSkipped()).To(BeTrue())
+		duration, err := gatherMetric("fin_backup_duration_seconds", pvcLabels(pvc.Namespace, pvc.Name))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(duration.GetHistogram().GetSampleCount()).To(Equal(uint64(1)))
 
 		ForceDeleteFinBackupAndWaitForRemoved(ctx, fb)
 		DeletePVCAndPV(ctx, pvc.Namespace, pvc.Name)
@@ -2545,10 +2550,10 @@ func Test_snapIDPreconditionSatisfied(t *testing.T) {
 	}
 }
 
-func gatherGauge(name string, labelSubset map[string]string) (float64, error) {
+func gatherMetric(name string, labelSubset map[string]string) (*dto.Metric, error) {
 	families, err := crtlmetrics.Registry.Gather()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, mf := range families {
 		if mf.GetName() != name {
@@ -2567,19 +2572,29 @@ func gatherGauge(name string, labelSubset map[string]string) (float64, error) {
 				}
 			}
 			if matched {
-				return *m.Gauge.Value, nil
+				return m, nil
 			}
 		}
 	}
-	return 0, errMetricNotFound
+	return nil, errMetricNotFound
+}
+
+func gatherGauge(name string, labelSubset map[string]string) (float64, error) {
+	m, err := gatherMetric(name, labelSubset)
+	if err != nil {
+		return 0, err
+	}
+	return m.GetGauge().GetValue(), nil
+}
+
+func pvcLabels(pvcNamespace, pvcName string) map[string]string {
+	return map[string]string{"pvc_namespace": pvcNamespace, "pvc": pvcName}
 }
 
 func gatherBackupCreateStatus(pvcNamespace, pvcName, kind string) (float64, error) {
-	return gatherGauge("fin_backup_create_status", map[string]string{
-		"pvc_namespace":      pvcNamespace,
-		"pvc":                pvcName,
-		"backup_create_kind": kind,
-	})
+	labels := pvcLabels(pvcNamespace, pvcName)
+	labels["backup_create_kind"] = kind
+	return gatherGauge("fin_backup_create_status", labels)
 }
 
 //nolint:unparam // kind parameter will be used not only for "full" but also "incremental" in the future.
