@@ -16,7 +16,6 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -545,15 +544,12 @@ func (r *FinBackupReconciler) reconcileBackup(
 		return ctrl.Result{}, fmt.Errorf("unknown backup job status: %d", jobStatus.Status)
 	}
 
-	updatedBackup := backup.DeepCopy()
-	meta.SetStatusCondition(&updatedBackup.Status.Conditions, metav1.Condition{
+	if _, err := patchFinBackupCondition(ctx, r.Client, &backup, metav1.Condition{
 		Type:    finv1.BackupConditionStoredToNode,
 		Status:  metav1.ConditionTrue,
 		Reason:  "BackupCompleted",
 		Message: "Backup completed successfully",
-	})
-	err = r.Status().Patch(ctx, updatedBackup, client.MergeFrom(&backup))
-	if err != nil {
+	}); err != nil {
 		logger.Error(err, "failed to update FinBackup status")
 		return ctrl.Result{}, err
 	}

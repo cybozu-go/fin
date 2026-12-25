@@ -1815,6 +1815,24 @@ var _ = Describe("FinBackup Controller Reconcile Test", Ordered, func() {
 		DeletePVCAndPV(ctx, pvc.Namespace, pvc.Name)
 	})
 
+	It("should not overwrite conditions recorded after the FinBackup was read", func(ctx SpecContext) {
+		fb := NewFinBackup(workNamespace, utils.GetUniqueName("fb-"), "pvc-sample", userNamespace, "test-node")
+		Expect(k8sClient.Create(ctx, fb)).Should(Succeed())
+		stale := fb.DeepCopy()
+		condition := func(condType string) metav1.Condition {
+			return metav1.Condition{Type: condType, Status: metav1.ConditionTrue, Reason: "Test"}
+		}
+
+		_, err := patchFinBackupCondition(ctx, k8sClient, fb, condition(finv1.BackupConditionChecksumMismatched))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = patchFinBackupCondition(ctx, k8sClient, stale, condition(finv1.BackupConditionVerificationSkipped))
+		Expect(err).To(MatchError(k8serrors.IsConflict, "should conflict"))
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(fb), fb)).To(Succeed())
+		Expect(fb.IsChecksumMismatched()).To(BeTrue())
+		Expect(k8sClient.Delete(ctx, fb)).To(Succeed())
+	})
+
 	// Description:
 	//   Ensure that a FinBackup already marked MetadataCorrupted=True is not
 	//   reconciled further: the reconciler must exit early without creating a

@@ -243,7 +243,9 @@ func patchFinBackupCondition(
 ) (*finv1.FinBackup, error) {
 	updatedBackup := backup.DeepCopy()
 	meta.SetStatusCondition(&updatedBackup.Status.Conditions, condition)
-	if err := r.Status().Patch(ctx, updatedBackup, client.MergeFrom(backup)); err != nil {
+	// The patch replaces the whole condition list, so it must fail if backup is stale.
+	patch := client.MergeFromWithOptions(backup, client.MergeFromWithOptimisticLock{})
+	if err := r.Status().Patch(ctx, updatedBackup, patch); err != nil {
 		return nil, fmt.Errorf("failed to update FinBackup condition: %w", err)
 	}
 	return updatedBackup, nil
