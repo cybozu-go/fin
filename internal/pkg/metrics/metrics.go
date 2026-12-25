@@ -70,6 +70,15 @@ var (
 		[]string{cephNSLabel, nsLabel, finbackupLabel, pvcNSLabel, pvcLabel, conditionLabel, statusLabel},
 	)
 
+	backupSnapshotCreationTimestamp = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: metricNamespace,
+			Name:      "backup_snapshot_creation_timestamp_seconds",
+			Help:      "Unix time when the snapshot of the FinBackup was created",
+		},
+		[]string{cephNSLabel, nsLabel, finbackupLabel, pvcNSLabel, pvcLabel},
+	)
+
 	restoreInfo = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Namespace: metricNamespace,
@@ -218,6 +227,27 @@ func DeleteBackupStatusCondition(name types.NamespacedName, cephNamespace string
 	})
 }
 
+// SetBackupTimestamps reports the times recorded in the status of the FinBackup. A time not
+// recorded yet has no series.
+func SetBackupTimestamps(fb *finv1.FinBackup, cephNamespace string) {
+	if fb.Status.CreatedAt.IsZero() {
+		return
+	}
+	backupSnapshotCreationTimestamp.WithLabelValues(
+		cephNamespace, fb.Namespace, fb.Name, fb.Spec.PVCNamespace, fb.Spec.PVC,
+	).Set(float64(fb.Status.CreatedAt.Unix()))
+}
+
+// DeleteBackupTimestamps deletes the series SetBackupTimestamps set for the FinBackup named
+// by name. It needs only the name, so that it works after the FinBackup is gone.
+func DeleteBackupTimestamps(name types.NamespacedName, cephNamespace string) {
+	backupSnapshotCreationTimestamp.DeletePartialMatch(prometheus.Labels{
+		cephNSLabel:    cephNamespace,
+		nsLabel:        name.Namespace,
+		finbackupLabel: name.Name,
+	})
+}
+
 func SetRestoreInfo(fr *finv1.FinRestore, cephNamespace, pvcNamespace, pvcName string) {
 	if fr == nil {
 		return
@@ -279,6 +309,7 @@ func Register() {
 			backupCreateStatus,
 			backupDurationSeconds,
 			backupStatusCondition,
+			backupSnapshotCreationTimestamp,
 			restoreInfo,
 			restoreStatusCondition,
 			restoreCreationTimeStamp,

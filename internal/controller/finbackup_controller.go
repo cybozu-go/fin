@@ -153,6 +153,7 @@ func (r *FinBackupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if err != nil {
 		if k8serrors.IsNotFound(err) {
 			metrics.DeleteBackupStatusCondition(req.NamespacedName, r.cephClusterNamespace)
+			metrics.DeleteBackupTimestamps(req.NamespacedName, r.cephClusterNamespace)
 			return ctrl.Result{}, nil
 		}
 		logger.Error(err, "failed to get FinBackup")
@@ -175,11 +176,13 @@ func (r *FinBackupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			"cephClusterNamespace", r.cephClusterNamespace)
 		// A PVC recreated under the same name in another cluster moves the FinBackup away.
 		metrics.DeleteBackupStatusCondition(req.NamespacedName, r.cephClusterNamespace)
+		metrics.DeleteBackupTimestamps(req.NamespacedName, r.cephClusterNamespace)
 		return ctrl.Result{}, nil
 	}
 
 	// Before the early returns below, which include the stops on corruption this metric reports.
 	metrics.SetBackupStatusCondition(&backup, r.cephClusterNamespace)
+	metrics.SetBackupTimestamps(&backup, r.cephClusterNamespace)
 
 	// After the ownership check: never act on a FinBackup this instance does not manage.
 	nodeUID, nodeExists, err := lookupNode(ctx, r.Client, backup.Spec.Node)

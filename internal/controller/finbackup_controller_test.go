@@ -2709,7 +2709,7 @@ var _ = Describe("fin_backup_create_status metric", Ordered, func() {
 	})
 })
 
-var _ = Describe("fin_backup_status_condition metric", Ordered, func() {
+var _ = Describe("metrics per FinBackup", Ordered, func() {
 	var stopFunc context.CancelFunc
 
 	BeforeAll(func(ctx SpecContext) {
@@ -2808,6 +2808,29 @@ var _ = Describe("fin_backup_status_condition metric", Ordered, func() {
 		})
 	})
 
+	It("should report the snapshot time while the backup is still being stored to the node", func(ctx SpecContext) {
+		pvc, pv := NewPVCAndPV(normalSC, userNamespace, utils.GetUniqueName("pvc-"), utils.GetUniqueName("pv-"), rbdImageName)
+		Expect(k8sClient.Create(ctx, pvc)).Should(Succeed())
+		Expect(k8sClient.Create(ctx, pv)).Should(Succeed())
+		fb := NewFinBackup(workNamespace, utils.GetUniqueName("fb-"), pvc.Name, pvc.Namespace, "test-node")
+		Expect(k8sClient.Create(ctx, fb)).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(fb), fb)).To(Succeed())
+			g.Expect(fb.Status.CreatedAt.IsZero()).To(BeFalse())
+			value, err := gatherGauge("fin_backup_snapshot_creation_timestamp_seconds", seriesOf(fb))
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(value).To(Equal(float64(fb.Status.CreatedAt.Unix())))
+		}, "10s", "0.1s").Should(Succeed())
+		Expect(fb.IsStoredToNode()).To(BeFalse())
+
+		ForceDeleteFinBackupAndWaitForRemoved(ctx, fb)
+		Eventually(func(g Gomega) {
+			_, err := gatherGauge("fin_backup_snapshot_creation_timestamp_seconds", seriesOf(fb))
+			g.Expect(err).To(MatchError(errMetricNotFound))
+		}, "5s", "0.1s").Should(Succeed())
+	})
+
 	It("should delete the series of a FinBackup that is not managed by this instance", func(ctx SpecContext) {
 		pvc, pv := NewPVCAndPV(otherSC, userNamespace, utils.GetUniqueName("pvc-"), utils.GetUniqueName("pv-"), rbdImageName)
 		Expect(k8sClient.Create(ctx, pvc)).Should(Succeed())
@@ -2820,14 +2843,21 @@ var _ = Describe("fin_backup_status_condition metric", Ordered, func() {
 		reported.Status.Conditions = []metav1.Condition{
 			{Type: finv1.BackupConditionVerified, Status: metav1.ConditionFalse},
 		}
+		reported.Status.CreatedAt = metav1.Now()
 		finmetrics.SetBackupStatusCondition(reported, cephNamespace)
-		_, err := gatherGauge("fin_backup_status_condition", seriesOf(fb))
-		Expect(err).NotTo(HaveOccurred())
+		finmetrics.SetBackupTimestamps(reported, cephNamespace)
+		names := []string{"fin_backup_status_condition", "fin_backup_snapshot_creation_timestamp_seconds"}
+		for _, name := range names {
+			_, err := gatherGauge(name, seriesOf(fb))
+			Expect(err).NotTo(HaveOccurred(), name)
+		}
 
 		Expect(k8sClient.Create(ctx, fb)).Should(Succeed())
 		Eventually(func(g Gomega) {
-			_, err := gatherGauge("fin_backup_status_condition", seriesOf(fb))
-			g.Expect(err).To(MatchError(errMetricNotFound))
+			for _, name := range names {
+				_, err := gatherGauge(name, seriesOf(fb))
+				g.Expect(err).To(MatchError(errMetricNotFound), name)
+			}
 		}, "5s", "0.1s").Should(Succeed())
 
 		Expect(k8sClient.Delete(ctx, fb)).Should(Succeed())

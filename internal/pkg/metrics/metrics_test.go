@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	finv1 "github.com/cybozu-go/fin/api/v1"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -136,6 +137,31 @@ func TestBackupStatusCondition(t *testing.T) {
 
 	DeleteBackupStatusCondition(client.ObjectKeyFromObject(corrupted), testCephNS)
 	requireBackupStatusCondition(t, "")
+}
+
+func TestBackupTimestamps(t *testing.T) {
+	backupSnapshotCreationTimestamp.Reset()
+	t.Cleanup(backupSnapshotCreationTimestamp.Reset)
+	seriesOf := func(fb *finv1.FinBackup, cephNS string) prometheus.Labels {
+		return prometheus.Labels{
+			"ceph_namespace": cephNS, "namespace": fb.Namespace, "finbackup": fb.Name,
+			"pvc_namespace": fb.Spec.PVCNamespace, "pvc": fb.Spec.PVC,
+		}
+	}
+
+	older, newer := newFinBackup("older"), newFinBackup("newer")
+	for _, fb := range []*finv1.FinBackup{older, newer} {
+		fb.Status.CreatedAt = metav1.Unix(1, 0)
+	}
+
+	SetBackupTimestamps(newFinBackup("no-snapshot-yet"), testCephNS)
+	SetBackupTimestamps(older, testCephNS)
+	SetBackupTimestamps(older, "other-ceph")
+	SetBackupTimestamps(newer, testCephNS)
+	DeleteBackupTimestamps(client.ObjectKeyFromObject(older), testCephNS)
+	require.Equal(t, 2, testutil.CollectAndCount(backupSnapshotCreationTimestamp))
+	require.Equal(t, 1.0, testutil.ToFloat64(backupSnapshotCreationTimestamp.With(seriesOf(older, "other-ceph"))))
+	require.Equal(t, 1.0, testutil.ToFloat64(backupSnapshotCreationTimestamp.With(seriesOf(newer, testCephNS))))
 }
 
 func TestDeleteBackupStatusConditionKeepsOtherCephNamespace(t *testing.T) {
