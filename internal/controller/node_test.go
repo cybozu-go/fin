@@ -38,6 +38,42 @@ func Test_lookupNode(t *testing.T) {
 	}
 }
 
+func Test_lookupNodeConfirmingAbsence(t *testing.T) {
+	node0 := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node0Name, UID: node0UID}}
+
+	tests := []struct {
+		name       string
+		inAPI      bool
+		wantUID    types.UID
+		wantExists bool
+	}{
+		{
+			name:       "a node the cache has not caught up with",
+			inAPI:      true,
+			wantUID:    node0UID,
+			wantExists: true,
+		},
+		{name: "a node that is gone"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := testScheme(t)
+			cache := fake.NewClientBuilder().WithScheme(s).Build()
+			apiBuilder := fake.NewClientBuilder().WithScheme(s)
+			if tt.inAPI {
+				apiBuilder = apiBuilder.WithObjects(node0)
+			}
+
+			uid, exists, err := lookupNodeConfirmingAbsence(context.Background(),
+				cache, apiBuilder.Build(), node0Name)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantExists, exists)
+			require.Equal(t, tt.wantUID, uid)
+		})
+	}
+}
+
 func Test_nodeHoldsBackupData(t *testing.T) {
 	tests := []struct {
 		name    string

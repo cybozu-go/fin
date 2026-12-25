@@ -83,6 +83,7 @@ var (
 // FinBackupReconciler reconciles a FinBackup object
 type FinBackupReconciler struct {
 	client.Client
+	apiReader               client.Reader
 	Scheme                  *runtime.Scheme
 	cephClusterNamespace    string
 	podImage                string
@@ -99,6 +100,7 @@ type FinBackupReconciler struct {
 
 func NewFinBackupReconciler(
 	client client.Client,
+	apiReader client.Reader,
 	scheme *runtime.Scheme,
 	cephClusterNamespace string,
 	podImage string,
@@ -113,6 +115,7 @@ func NewFinBackupReconciler(
 ) *FinBackupReconciler {
 	return &FinBackupReconciler{
 		Client:                  client,
+		apiReader:               apiReader,
 		Scheme:                  scheme,
 		cephClusterNamespace:    cephClusterNamespace,
 		podImage:                podImage,
@@ -182,7 +185,7 @@ func (r *FinBackupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	metrics.SetBackupStatusCondition(&backup, r.cephClusterNamespace)
 
 	// After the ownership check: never act on a FinBackup this instance does not manage.
-	nodeUID, nodeExists, err := lookupNode(ctx, r.Client, backup.Spec.Node)
+	nodeUID, nodeExists, err := lookupNodeConfirmingAbsence(ctx, r.Client, r.apiReader, backup.Spec.Node)
 	if err != nil {
 		return ctrl.Result{}, err
 	}

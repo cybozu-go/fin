@@ -249,6 +249,7 @@ func controllerMain(args []string) error {
 	}
 	finBackupReconciler := controller.NewFinBackupReconciler(
 		mgr.GetClient(),
+		mgr.GetAPIReader(),
 		mgr.GetScheme(),
 		os.Getenv("POD_NAMESPACE"),
 		os.Getenv("POD_IMAGE"),
