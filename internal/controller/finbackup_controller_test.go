@@ -1778,6 +1778,38 @@ var _ = Describe("FinBackup Controller Reconcile Test", Ordered, func() {
 		})
 	})
 
+	It("should keep StoredToNode=True when verification is skipped", func(ctx SpecContext) {
+		pvc, pv := NewPVCAndPV(normalSC, userNamespace, utils.GetUniqueName("pvc-"), utils.GetUniqueName("pv-"), rbdImageName)
+		Expect(k8sClient.Create(ctx, pvc)).Should(Succeed())
+		Expect(k8sClient.Create(ctx, pv)).Should(Succeed())
+		fb := NewFinBackup(workNamespace, utils.GetUniqueName("fb-"), pvc.Name, pvc.Namespace, "test-node")
+		fb.SetAnnotations(map[string]string{AnnotationSkipVerify: annotationValueTrue})
+		Expect(k8sClient.Create(ctx, fb)).Should(Succeed())
+		reconcile := func() {
+			GinkgoHelper()
+			_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(fb)})
+			Expect(err).ShouldNot(HaveOccurred())
+		}
+
+		By("reconciling until the backup Job is created, and completing it")
+		reconcile()
+		reconcile()
+		var job batchv1.Job
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: cephNamespace, Name: backupJobName(fb)}, &job)).To(Succeed())
+		makeJobSucceeded(&job)
+		Expect(k8sClient.Status().Update(ctx, &job)).To(Succeed())
+
+		for range 3 {
+			reconcile()
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(fb), fb)).To(Succeed())
+			Expect(fb.IsStoredToNode()).To(BeTrue())
+		}
+		Expect(fb.IsVerificationSkipped()).To(BeTrue())
+
+		ForceDeleteFinBackupAndWaitForRemoved(ctx, fb)
+		DeletePVCAndPV(ctx, pvc.Namespace, pvc.Name)
+	})
+
 	// Description:
 	//   Ensure that a FinBackup already marked MetadataCorrupted=True is not
 	//   reconciled further: the reconciler must exit early without creating a

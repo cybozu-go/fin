@@ -234,9 +234,8 @@ func (r *FinBackupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		if errors.Is(err, errNonRetryableReconcile) {
 			return ctrl.Result{}, nil
 		}
-		if err != nil || !result.IsZero() {
-			return result, err
-		}
+		// backup is stale here. Patching a condition from it would drop the ones just recorded.
+		return result, err
 	}
 
 	if backup.IsVerifiedFalse() {
